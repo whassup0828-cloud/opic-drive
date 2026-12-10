@@ -1,5 +1,5 @@
 // 오프라인용 캐시. 앱 파일을 고친 뒤에는 VERSION 숫자를 올려야 휴대폰에 새 버전이 반영됩니다.
-const VERSION = "opic-drive-v1";
+const VERSION = "opic-drive-v2";
 const FILES = ["./", "index.html", "style.css", "app.js", "data.js", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 
 self.addEventListener("install", e => {
