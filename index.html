@@ -77,6 +77,24 @@
   </div>
 </div>
 
+<!-- 홈 화면 추가 안내 (Safari에서 열었을 때만) -->
+<div id="installGuide" class="overlay install hidden">
+  <div class="card glass">
+    <div class="logo">
+      <img src="icon-180.png?v=3" alt="" class="app-ic">
+      <div><h1>앱으로 설치하기</h1><p class="lead">한 번만 하면 홈 화면 아이콘으로 바로 실행됩니다</p></div>
+    </div>
+    <ol class="steps">
+      <li><span class="n">1</span><span>화면 아래 <b>공유 버튼</b> <span class="share-ic">⬆︎</span> 을 누르세요</span></li>
+      <li><span class="n">2</span><span>목록을 내려서 <b>홈 화면에 추가</b>를 누르세요</span></li>
+      <li><span class="n">3</span><span>오른쪽 위 <b>추가</b>를 누르면 끝!</span></li>
+    </ol>
+    <p class="desc" id="notSafari" hidden>지금은 Safari가 아닌 앱(카카오톡 등)에서 열려 있어요. 오른쪽 아래·위 메뉴에서 <b>Safari로 열기</b>를 먼저 누르세요.</p>
+    <button id="btnInstallLater" class="big">일단 브라우저에서 쓰기</button>
+  </div>
+  <div class="arrow-down">⬇︎</div>
+</div>
+
 <!-- 설정 -->
 <div id="settingsSheet" class="sheet hidden" role="dialog" aria-label="설정">
   <div class="sheet-body">

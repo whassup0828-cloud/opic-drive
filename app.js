@@ -610,6 +610,20 @@ $("#btnStart").onclick = e => {
   play();
 };
 
+// ---------- 홈 화면 추가 안내 ----------
+// 아이폰에서 홈 화면 아이콘이 아닌 브라우저로 열었을 때만 보여 줌
+(() => {
+  const ua = navigator.userAgent;
+  const isiOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  const force = /[?&]install/.test(location.search); // 테스트용
+  if ((!isiOS || standalone) && !force) return;
+  const inApp = /KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\//i.test(ua) || /CriOS|FxiOS|EdgiOS/.test(ua);
+  $("#notSafari").hidden = !inApp;
+  $("#installGuide").classList.remove("hidden");
+  $("#btnInstallLater").onclick = () => $("#installGuide").classList.add("hidden");
+})();
+
 // ---------- 시작 ----------
 $("#modeName").textContent = MODES[S.mode].name;
 applyMotion();
