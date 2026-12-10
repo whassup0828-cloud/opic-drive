@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="OPIc 드라이브">
+<meta name="theme-color" content="#0d1117">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-512.png">
+<link rel="stylesheet" href="style.css">
+<title>OPIc 드라이브</title>
+</head>
+<body>
+<header class="top">
+  <button id="btnMode" class="chip" aria-label="모드 바꾸기">실전 모의고사</button>
+  <div class="top-right">
+    <button id="btnList" class="icon" aria-label="문제 목록">☰</button>
+    <button id="btnSettings" class="icon" aria-label="설정">⚙</button>
+  </div>
+</header>
+
+<main id="stage" aria-live="polite">
+  <div id="meta" class="meta">—</div>
+  <div id="phase" class="phase">준비</div>
+  <div id="timer" class="timer hidden">0:00</div>
+  <div id="enText" class="en"></div>
+  <div id="koText" class="ko"></div>
+  <div id="hint" class="hint">화면 아무 곳이나 누르면 재생 / 일시정지</div>
+</main>
+
+<footer class="controls">
+  <button id="btnPrev" class="ctl" aria-label="이전">⏮</button>
+  <button id="btnPlay" class="ctl play" aria-label="재생">▶</button>
+  <button id="btnNext" class="ctl" aria-label="다음">⏭</button>
+</footer>
+
+<!-- 첫 화면: 안전 안내 + 시작 -->
+<div id="startOverlay" class="overlay">
+  <div class="card">
+    <h1>OPIc 드라이브</h1>
+    <p class="lead">운전하면서 귀로 듣고 입으로 말하는 OPIc 연습</p>
+    <ul class="safety">
+      <li><b>출발 전에</b> 모드를 고르고 시작을 누르세요. 그다음은 자동으로 진행됩니다.</li>
+      <li>운전 중에는 <b>화면을 보거나 누르지 마세요.</b> 모든 안내는 소리로 나옵니다.</li>
+      <li>휴대폰은 거치대에 두고, 차량 스피커(블루투스·CarPlay)로 들으세요.</li>
+      <li>차량 핸들의 다음/이전 버튼으로 문제를 넘길 수 있습니다(차종에 따라 다름).</li>
+    </ul>
+    <button id="btnStart" class="big">시작하기</button>
+  </div>
+</div>
+
+<!-- 설정 -->
+<div id="settingsSheet" class="sheet hidden" role="dialog" aria-label="설정">
+  <div class="sheet-body">
+    <div class="sheet-head"><h2>설정</h2><button class="icon close" data-close>✕</button></div>
+
+    <h3>학습 모드</h3>
+    <div class="seg" id="modeSeg"></div>
+    <p class="desc" id="modeDesc"></p>
+
+    <h3>주제 <small>(선택 안 하면 전체)</small></h3>
+    <div class="chips" id="catChips"></div>
+
+    <h3>답변 시간 <small>(실전 모의고사)</small></h3>
+    <div class="seg" id="ansSeg"></div>
+
+    <h3>영어 말하기 속도 <small id="rateVal"></small></h3>
+    <input type="range" id="rate" min="0.7" max="1.2" step="0.05">
+
+    <h3>영어 목소리</h3>
+    <div class="row">
+      <select id="voiceSel"></select>
+      <button id="btnVoiceTest" class="small">듣기</button>
+    </div>
+    <p class="desc">아이폰 설정 → 손쉬운 사용 → 읽기 및 말하기 → 음성에서 영어 "향상된(Enhanced)" 음성을 내려받으면 훨씬 자연스러워집니다.</p>
+
+    <h3>기타</h3>
+    <label class="tog"><input type="checkbox" id="koGuide"> 한국어 안내 음성</label>
+    <label class="tog"><input type="checkbox" id="qTwice"> 질문 두 번 듣기 <small>(실제 시험처럼)</small></label>
+    <label class="tog"><input type="checkbox" id="shuffle"> 순서 섞기</label>
+    <label class="tog"><input type="checkbox" id="showText"> 화면에 영어 문장 표시</label>
+    <label class="tog"><input type="checkbox" id="wake"> 재생 중 화면 켜두기</label>
+    <div class="row">
+      <span>섀도잉 반복 횟수</span>
+      <div class="seg small" id="repSeg"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 문제 목록 (정차 중·집에서 보기용) -->
+<div id="listSheet" class="sheet hidden" role="dialog" aria-label="문제 목록">
+  <div class="sheet-body">
+    <div class="sheet-head"><h2>문제 목록</h2><button class="icon close" data-close>✕</button></div>
+    <p class="desc">정차 중이거나 집에서 읽어 보는 용도입니다. 항목을 누르면 내용이 펼쳐집니다.</p>
+    <div id="listBox"></div>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
