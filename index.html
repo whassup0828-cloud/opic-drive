@@ -112,12 +112,16 @@
     <h3>영어 말하기 속도 <small id="rateVal"></small></h3>
     <input type="range" id="rate" min="0.7" max="1.2" step="0.05">
 
-    <h3>영어 목소리</h3>
+    <h3>오프라인 저장</h3>
+    <button id="btnOffline" class="small wide">음성 전체 오프라인 저장</button>
+    <p class="desc" id="offlineInfo">평소에는 들은 음성만 저장됩니다. 데이터가 약한 곳에서도 끊기지 않게 하려면 와이파이에서 한 번 눌러 두세요. (약 15MB)</p>
+
+    <h3>예비 음성 <small>(음성 파일이 없는 문장에만 사용)</small></h3>
     <div class="row">
       <select id="voiceSel"></select>
       <button id="btnVoiceTest" class="small">듣기</button>
     </div>
-    <p class="desc">아이폰 설정 → 손쉬운 사용 → 읽기 및 말하기 → 음성에서 영어 "향상된(Enhanced)" 음성을 내려받으면 훨씬 자연스러워집니다.</p>
+    <p class="desc">보통은 미리 녹음된 음성 파일로 재생합니다. 새 문장을 추가하고 음성 생성을 아직 안 돌렸을 때만 휴대폰 내장 음성이 대신 읽습니다.</p>
 
     <h3>기타</h3>
     <label class="tog">한국어 안내 음성 <input type="checkbox" id="koGuide"></label>
@@ -142,7 +146,11 @@
   </div>
 </div>
 
+<!-- 모든 소리(음성·효과음·대기용 무음)는 이 플레이어 하나로 재생 -->
+<audio id="player" playsinline preload="auto"></audio>
+
 <script src="data.js"></script>
+<script src="script.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

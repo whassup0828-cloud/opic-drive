@@ -1,0 +1,13 @@
+{
+  "name": "opic-drive-gen-audio",
+  "private": true,
+  "description": "OPIc 드라이브 음성 mp3 생성 도구",
+  "scripts": {
+    "gen": "node gen.js",
+    "check": "node check.js"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.2.0",
+    "msedge-tts": "^2.0.0"
+  }
+}

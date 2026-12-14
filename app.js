@@ -3,6 +3,7 @@
 const $ = s => document.querySelector(s);
 const DATA = window.OPIC_DATA || [];
 const FILLERS = window.OPIC_FILLERS || [];
+const OS = window.OpicScript;
 
 const MODES = {
   mock:   { name: "실전 모의고사", e: "🎯", short: "질문→답변→모범답안", desc: "질문을 듣고 → 삐 소리 후 직접 영어로 답변 → 모범답안을 듣습니다." },
@@ -52,14 +53,7 @@ function countUp(el, to) {
 // ---------- 재생 목록 ----------
 let list = [];
 function buildList() {
-  const pick = DATA.filter(d => !S.cats.length || S.cats.includes(d.cat));
-  if (S.mode === "expr") {
-    list = [];
-    pick.forEach(d => d.exp.forEach(([en, ko]) => list.push({ cat: d.cat, en, ko })));
-    if (!S.cats.length) FILLERS.forEach(([en, ko]) => list.push({ cat: "필러 표현", en, ko }));
-  } else {
-    list = pick.slice();
-  }
+  list = OS.expandList(DATA, FILLERS, S.mode, S.cats);
   if (S.shuffle) {
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
   }
@@ -68,13 +62,10 @@ function buildList() {
 const idx = () => S.pos[S.mode] || 0;
 const setIdx = i => { S.pos[S.mode] = (i + list.length) % list.length; save(); };
 
-// ---------- 문장 처리 ----------
-const sentences = t => (t.match(/[^.!?]+[.!?]+["')]*|[^.!?]+$/g) || [t]).map(s => s.trim()).filter(Boolean);
-const enSpeak = t => t.replace(/~ing\b/g, "doing something").replace(/~/g, "something").replace(/\s\/\s/g, ", ");
-const koSpeak = t => t.replace(/~/g, "").replace(/\s\/\s/g, ", ").replace(/[\[\]]/g, "");
-const words = t => t.split(/\s+/).length;
+// ---------- 문장 처리 (script.js 공용) ----------
+const words = OS.words;
 
-// ---------- 음성 ----------
+// ---------- 내장 음성 (음성 파일이 없는 문장에만 쓰는 예비 수단) ----------
 const synth = window.speechSynthesis;
 let voices = [], enVoice = null, koVoice = null;
 function loadVoices() {
@@ -92,7 +83,7 @@ function loadVoices() {
 }
 if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
 
-function speak(text, lang, token) {
+function speakSynth(text, lang, token) {
   return new Promise(resolve => {
     if (!synth || token !== run.token) return resolve();
     const u = new SpeechSynthesisUtterance(text);
@@ -104,6 +95,7 @@ function speak(text, lang, token) {
     let done = false;
     const finish = () => {
       if (done) return; done = true; clearTimeout(guard);
+      run.synthActive = false;
       document.body.classList.remove("speaking"); viz.speak = 0;
       if (isEn) karaokeAll();
       resolve();
@@ -115,6 +107,7 @@ function speak(text, lang, token) {
     run.cancelSpeak = finish;
     // onstart가 늦게 오는 환경 대비
     document.body.classList.add("speaking"); viz.speak = 1;
+    run.synthActive = true;
     synth.speak(u);
   });
 }
@@ -133,45 +126,110 @@ function sleep(ms, token, onTick) {
   });
 }
 
-// ---------- 효과음 ----------
-let actx = null;
-function beep(kind) {
-  if (!actx) return;
-  const seq = kind === "start" ? [[660, 0, .12], [990, .1, .2]] : kind === "end" ? [[660, 0, .14], [520, .2, .2]] : [[1000, 0, .06]];
-  const now = actx.currentTime;
-  seq.forEach(([f, t, d]) => {
-    const o = actx.createOscillator(), g = actx.createGain();
-    o.frequency.value = f; o.type = "sine";
-    g.gain.setValueAtTime(0.0001, now + t);
-    g.gain.exponentialRampToValueAtTime(kind === "tick" ? 0.15 : 0.35, now + t + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + t + d);
-    o.connect(g).connect(actx.destination);
-    o.start(now + t); o.stop(now + t + d + 0.05);
+// ---------- 오디오 플레이어: 모든 소리를 <audio> 하나로 이어서 재생 ----------
+// 음악 앱처럼 하나의 미디어 요소로 재생해야 블루투스(A2DP)로 나가고, 화면이 잠겨도 이어지며, 핸들 버튼도 동작한다.
+const player = $("#player");
+player.preservesPitch = true; player.webkitPreservesPitch = true;
+const AUDIO_CACHE = "opic-audio-v1";            // sw.js와 같은 이름
+const SILENCE_URL = "audio/sfx/silence_1s.mp3";
+let MANIFEST = null;
+const manifestReady = fetch("audio/manifest.json", { cache: "no-cache" })
+  .then(r => (r.ok ? r.json() : {})).catch(() => ({})).then(m => (MANIFEST = m));
+const clipUrl = key => (MANIFEST && MANIFEST[key] ? "audio/" + MANIFEST[key].file : null);
+const absUrl = u => new URL(u, location.href).href;
+
+let lastSrcAt = 0;    // 엔진이 src를 바꾼 시각 (외부 일시정지 판별용)
+let pending = null;   // 지금 기다리는 재생을 끝내는 함수
+
+// url을 재생하고 끝나면 resolve. opts: { loop, rate, token, onTime() → true면 끝 }
+function playUrl(url, opts) {
+  return new Promise(resolve => {
+    if (opts.token !== run.token) return resolve("cancel");
+    let done = false, iv = null;
+    const finish = why => {
+      if (done) return; done = true;
+      player.removeEventListener("ended", onEnd);
+      player.removeEventListener("error", onErr);
+      player.removeEventListener("timeupdate", onTU);
+      clearInterval(iv);
+      if (pending === finish) pending = null;
+      resolve(why);
+    };
+    const onEnd = () => finish("ended");
+    const onErr = () => finish("error");
+    const onTU = () => { if (opts.onTime && opts.onTime()) finish("ended"); };
+    player.addEventListener("ended", onEnd);
+    player.addEventListener("error", onErr);
+    player.addEventListener("timeupdate", onTU);
+    // 화면이 켜져 있을 때 카운트다운을 부드럽게 갱신 (화면이 잠기면 timeupdate가 대신 끝을 판정)
+    if (opts.onTime) iv = setInterval(onTU, 200);
+    pending = finish;
+
+    const rate = opts.rate || 1;
+    player.loop = !!opts.loop;
+    player.defaultPlaybackRate = rate;
+    lastSrcAt = Date.now();
+    if (player.src === absUrl(url)) player.currentTime = 0; else player.src = url;
+    player.playbackRate = rate;
+    const p = player.play();
+    if (p) p.catch(e => { if (!done && e.name !== "AbortError") finish("error"); });
   });
-  if (kind === "start") { orbPop(); burstFromOrb(26); }
-  return new Promise(r => setTimeout(r, kind === "end" ? 500 : 350));
 }
 
-// ---------- 무음 오디오 (무음 스위치·차량 버튼 대응) ----------
-let silent = null;
-function makeSilentWav() {
-  const rate = 8000, n = rate * 2, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
-  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
-  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt ");
-  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-  w(36, "data"); v.setUint32(40, n * 2, true);
-  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+// 무음을 반복 재생하며 deadline(시각)까지 대기. 실패하면 타이머로 대신 대기.
+async function waitUntil(deadline, token, onTick) {
+  const onTime = () => {
+    const left = deadline - Date.now();
+    if (onTick) onTick(left);
+    return left <= 0;
+  };
+  if (onTime()) return;
+  const r = await playUrl(clipUrl("sfx|silence") || SILENCE_URL, { loop: true, token, onTime });
+  if (r === "error" && token === run.token) await sleep(deadline - Date.now(), token, onTick);
 }
+
+// 문장 클립 재생. 음성 파일이 없거나 재생에 실패하면 내장 음성으로 대신 읽는다.
+async function speak(text, lang, token) {
+  if (token !== run.token) return;
+  await manifestReady;
+  const url = clipUrl(OS.clipKey(lang, text));
+  if (!url) return speakSynth(text, lang, token);
+  document.body.classList.add("speaking"); viz.speak = 1;
+  if (lang === "en") karaokeAll();   // mp3에는 단어 위치 정보가 없어 문장 단위로 강조
+  const r = await playUrl(url, { token, rate: lang === "en" ? S.rate : 1 });
+  document.body.classList.remove("speaking"); viz.speak = 0;
+  if (r === "error" && token === run.token) return speakSynth(text, lang, token);
+}
+
+// 효과음 (mp3)
+async function beep(kind, token) {
+  if (kind === "start") { orbPop(); burstFromOrb(26); }
+  await manifestReady;
+  const url = clipUrl(`sfx|${kind}`);
+  if (url) await playUrl(url, { token });
+}
+
+// 재생 버튼을 누른 순간(사용자 동작 안)에 플레이어를 깨워 둔다. iOS는 이 요소에서만 연속 재생을 허용.
 function unlockAudio() {
-  try {
-    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-    if (actx.state === "suspended") actx.resume();
-  } catch (e) {}
-  if (!silent) { silent = new Audio(makeSilentWav()); silent.loop = true; silent.setAttribute("playsinline", ""); }
-  silent.play().catch(() => {});
+  if (player.paused) {
+    lastSrcAt = Date.now();
+    player.loop = true;
+    if (!player.src) player.src = SILENCE_URL;
+    const p = player.play(); if (p) p.catch(() => {});
+  }
   if (synth && !unlockAudio.done) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); unlockAudio.done = true; }
 }
+
+// 전화·블루투스 끊김·잠금화면 등 바깥에서 멈췄을 때 앱도 일시정지 상태로 맞춘다
+player.addEventListener("pause", () => {
+  if (!run.playing || player.ended) return;
+  setTimeout(() => {
+    if (run.playing && player.paused && !player.ended && !run.synthActive && Date.now() - lastSrcAt > 400) pause();
+  }, 300);
+});
+player.addEventListener("playing", () => {
+  if ("mediaSession" in navigator && run.playing) navigator.mediaSession.playbackState = "playing";
+});
 function setupMediaSession() {
   if (!("mediaSession" in navigator)) return;
   const h = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) {} };
@@ -202,61 +260,18 @@ async function keepAwake(on) {
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && run.playing) keepAwake(true); });
 
-// ---------- 단계 만들기 ----------
-function buildSteps(it, n) {
-  const st = [];
-  const say = (text, lang, ui) => st.push({ t: "say", text, lang, ui });
-  const wait = (ms, ui) => st.push({ t: "wait", ms, ui });
-  const g = S.koGuide;
-
-  if (S.mode === "mock") {
-    if (g) say(`${n}번 문제. ${it.cat}.`, "ko", { phase: "질문", cls: "" });
-    sentences(it.q).forEach(s => say(s, "en", { phase: "질문", en: s }));
-    if (S.qTwice) {
-      wait(1200, { phase: "질문", en: "" });
-      if (g) say("다시 한 번.", "ko", { phase: "질문" });
-      sentences(it.q).forEach(s => say(s, "en", { phase: "질문 (한 번 더)", en: s }));
-    }
-    st.push({ t: "beep", kind: "start" });
-    st.push({ t: "answer", ms: S.answerSec * 1000 });
-    st.push({ t: "beep", kind: "end" });
-    if (g) say("모범 답안입니다.", "ko", { phase: "모범답안", cls: "model", en: "" });
-    sentences(it.a).forEach(s => say(s, "en", { phase: "모범답안", cls: "model", en: s }));
-    wait(1500, { phase: "다음 문제로", cls: "", en: "" });
-  } else if (S.mode === "shadow") {
-    if (g) say(`${n}번. ${it.cat}. 한 문장씩 따라 말해 보세요.`, "ko", { phase: "섀도잉" });
-    sentences(it.q).forEach(s => say(s, "en", { phase: "질문", en: s }));
-    wait(800, {});
-    sentences(it.a).forEach(s => {
-      for (let r = 0; r < S.shadowRepeat; r++) {
-        say(s, "en", { phase: "듣기", cls: "model", en: s });
-        wait((words(s) * 0.42 / S.rate + 1.2) * 1000, { phase: "따라 말하기", cls: "answer", en: s, keep: true });
-      }
-    });
-    wait(1200, { phase: "다음 문제로", cls: "", en: "" });
-  } else if (S.mode === "expr") {
-    say(koSpeak(it.ko), "ko", { phase: "한국어 뜻", cls: "", en: "", ko: it.ko });
-    wait(3500, { phase: "영어로 말해 보세요", cls: "think", en: "", ko: it.ko });
-    say(enSpeak(it.en), "en", { phase: "정답", cls: "model", en: it.en, ko: it.ko });
-    wait((words(it.en) * 0.42 / S.rate + 1.0) * 1000, { phase: "따라 말하기", cls: "answer", en: it.en, ko: it.ko, keep: true });
-    say(enSpeak(it.en), "en", { phase: "한 번 더", cls: "model", en: it.en, ko: it.ko });
-    wait((words(it.en) * 0.42 / S.rate + 1.5) * 1000, { phase: "따라 말하기", cls: "answer", en: it.en, ko: it.ko, keep: true });
-  } else {
-    if (g) say(`${n}번. ${it.cat}.`, "ko", { phase: "듣기" });
-    sentences(it.q).forEach(s => say(s, "en", { phase: "질문", en: s }));
-    wait(1000, {});
-    sentences(it.a).forEach(s => say(s, "en", { phase: "모범답안", cls: "model", en: s }));
-    wait(2000, { phase: "다음 문제로", cls: "", en: "" });
-  }
-  return st;
-}
+// ---------- 단계 만들기 (script.js 공용) ----------
+const buildSteps = (it, n) => OS.buildSteps(it, n, S.mode, {
+  koGuide: S.koGuide, qTwice: S.qTwice, answerSec: S.answerSec, shadowRepeat: S.shadowRepeat, rate: S.rate
+});
 
 // ---------- 재생 엔진 ----------
-const run = { token: 0, playing: false, steps: null, si: 0, timer: null, cancelSpeak: null };
+const run = { token: 0, playing: false, steps: null, si: 0, timer: null, cancelSpeak: null, synthActive: false };
 
 function stopCurrent() {
   run.token++;
   clearTimeout(run.timer);
+  if (pending) pending("cancel");
   if (synth) synth.cancel();
   if (run.cancelSpeak) run.cancelSpeak();
   document.body.classList.remove("speaking", "low");
@@ -265,21 +280,27 @@ function stopCurrent() {
 async function exec(step, token) {
   if (step.ui) ui(step.ui);
   if (step.t === "say") return speak(step.text, step.lang, token);
-  if (step.t === "wait") return sleep(step.ms, token);
-  if (step.t === "beep") return beep(step.kind);
+  if (step.t === "wait") return waitUntil(Date.now() + step.ms, token);
+  if (step.t === "beep") return beep(step.kind, token);
   if (step.t === "answer") {
     ui({ phase: "답변하세요", cls: "answer", en: "" });
+    const end = Date.now() + step.ms;
     let lastSec = null;
-    await sleep(step.ms, token, left => {
-      const sec = Math.ceil(left / 1000);
+    // 화면 표시는 항상 답변 전체의 끝(end) 기준 (중간에 알림음 구간이 끼어도 이어지게)
+    const onTick = () => {
+      const left = end - Date.now();
+      const sec = Math.max(0, Math.ceil(left / 1000));
       setRing(left / step.ms);
-      if (sec !== lastSec) {
-        lastSec = sec;
-        showCount(sec);
-        document.body.classList.toggle("low", sec <= 10);
-        if (sec === 10 && step.ms > 15000) beep("tick");
-      }
-    });
+      if (sec !== lastSec) { lastSec = sec; showCount(sec); document.body.classList.toggle("low", sec <= 10); }
+    };
+    // 10초 남았을 때 알림음: 같은 플레이어로 무음 → 알림음 → 무음 순서로 재생
+    if (step.ms > 15000) {
+      await waitUntil(end - 10000, token, onTick);
+      if (token !== run.token) return;
+      await beep("tick", token);
+      if (token !== run.token) return;
+    }
+    await waitUntil(end, token, onTick);
     document.body.classList.remove("low");
     setGlyph();
   }
@@ -292,8 +313,8 @@ async function play() {
   unlockAudio();
   keepAwake(true);
   setPlayBtn();
-  if (silent) silent.play().catch(() => {});
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+  await manifestReady;
   while (run.playing && token === run.token) {
     if (!run.steps) { run.steps = buildSteps(list[idx()], idx() + 1); run.si = 0; showItem(); }
     if (run.si >= run.steps.length) {
@@ -313,9 +334,10 @@ function pause() {
   if (!run.playing) return;
   run.playing = false;
   stopCurrent();
+  lastSrcAt = Date.now();
+  player.pause();
   keepAwake(false);
   setPlayBtn();
-  if (silent) silent.pause();
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
   ui({ phase: "일시정지", cls: "idle" });
 }
@@ -561,8 +583,49 @@ $("#motion").onchange = e => { S.motion = e.target.checked; save(); applyMotion(
 $("#shuffle").onchange = e => { S.shuffle = e.target.checked; S.pos[S.mode] = 0; save(); resetList(); };
 $("#voiceSel").onchange = e => { S.voiceURI = e.target.value; save(); loadVoices(); };
 $("#btnVoiceTest").onclick = () => {
-  unlockAudio(); stopCurrent(); run.playing = false; setPlayBtn();
-  speak("Hi, I'm your OPIc practice partner. Let's get started.", "en", run.token);
+  if (run.playing) pause();
+  stopCurrent();
+  speakSynth("Hi, I'm your OPIc practice partner. Let's get started.", "en", run.token);
+};
+
+// ---------- 음성 전체 오프라인 저장 ----------
+async function audioFiles() {
+  await manifestReady;
+  return [...new Set(Object.values(MANIFEST || {}).map(v => absUrl("audio/" + v.file)))];
+}
+async function refreshOfflineInfo() {
+  if (!("caches" in window)) return;
+  const files = await audioFiles();
+  if (!files.length) return;
+  const cache = await caches.open(AUDIO_CACHE);
+  const keys = new Set((await cache.keys()).map(r => r.url));
+  const have = files.filter(f => keys.has(f)).length;
+  $("#btnOffline").textContent = have >= files.length ? "✓ 음성 전체 저장됨" : `음성 전체 오프라인 저장 (${have}/${files.length})`;
+}
+$("#btnOffline").onclick = async () => {
+  const btn = $("#btnOffline");
+  if (btn.disabled || !("caches" in window)) return;
+  btn.disabled = true;
+  try {
+    const files = await audioFiles();
+    const cache = await caches.open(AUDIO_CACHE);
+    const keys = new Set((await cache.keys()).map(r => r.url));
+    const todo = files.filter(f => !keys.has(f));
+    let done = files.length - todo.length, failed = 0;
+    const show = () => (btn.textContent = `저장 중… ${done}/${files.length}`);
+    show();
+    const workers = Array.from({ length: 6 }, async () => {
+      while (todo.length) {
+        const url = todo.shift();
+        try { const r = await fetch(url, { cache: "no-cache" }); if (r.ok && r.status === 200) await cache.put(url, r); else failed++; }
+        catch (e) { failed++; }
+        done++; show();
+      }
+    });
+    await Promise.all(workers);
+    if (failed) btn.textContent = `일부 실패 (${failed}개) — 다시 눌러 주세요`;
+    else await refreshOfflineInfo();
+  } finally { btn.disabled = false; }
 };
 
 // ---------- 목록 화면 ----------
@@ -595,8 +658,8 @@ function openSheet(id) { $(id).classList.remove("hidden"); }
 function closeSheets() { document.querySelectorAll(".sheet").forEach(s => s.classList.add("hidden")); }
 document.querySelectorAll("[data-close]").forEach(b => b.onclick = closeSheets);
 document.querySelectorAll(".sheet").forEach(s => s.addEventListener("click", e => { if (e.target === s) closeSheets(); }));
-$("#btnSettings").onclick = () => { renderSettings(); openSheet("#settingsSheet"); };
-$("#btnMode").onclick = () => { renderSettings(); openSheet("#settingsSheet"); };
+$("#btnSettings").onclick = () => { renderSettings(); openSheet("#settingsSheet"); refreshOfflineInfo(); };
+$("#btnMode").onclick = () => { renderSettings(); openSheet("#settingsSheet"); refreshOfflineInfo(); };
 $("#btnList").onclick = () => { renderList(); openSheet("#listSheet"); };
 
 // ---------- 조작 ----------
